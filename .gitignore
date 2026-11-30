@@ -1,0 +1,38 @@
+# --- NEVER commit these: the Chrome profile holds your logged-in Microsoft session ---
+chrome-profile/
+*.pma
+Local_State
+Last_Version
+Last_Browser
+
+# runtime output
+recordings/
+*.webm
+bot.log
+stop.flag
+ribbon_names.txt
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.pyc
+
+# old Robot Framework run files
+results/
+output.xml
+log.html
+report.html
+playwright-log.txt
+robotframework-browser-screenshot-*.png
+# Additional environments and private data
+.venv-1/
+workbooks/
+
+# Secrets and environment configuration
+.env
+.env.*
+!.env.example
+
+# Editor settings
+.vscode/
