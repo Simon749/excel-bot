@@ -8,7 +8,7 @@ Why this replaces the Robot test:
   * It opens the workbooks itself, so no manual "click A1 then press OK" step.
 
 Fills Excel Online with a connected supply-chain data set (inventory, purchase orders, shipments,
-supplier scorecard, demand planning, logistics costs) at human speed, with a visible fake pointer.
+supplier scorecard, demand planning, logistics costs) at human speed, with real OS cursor motion.
 
 Usage (from the excel-human-bot folder, venv active):
     python -m pip install playwright
@@ -26,6 +26,8 @@ Close every Chrome window that uses ./chrome-profile before starting.
 Press Ctrl+C in the terminal to stop early.
 """
 import argparse
+import ctypes
+import ctypes.wintypes
 import math
 import random
 import re
@@ -35,6 +37,11 @@ from pathlib import Path
 
 from playwright.sync_api import Error as PWError
 from playwright.sync_api import sync_playwright
+
+# Windows API flags to prevent system sleep and monitor turn-off during active runs
+ES_CONTINUOUS = 0x80000000
+ES_SYSTEM_REQUIRED = 0x00000001
+ES_DISPLAY_REQUIRED = 0x00000002
 
 # --------------------------------------------------------------------------- settings
 HERE = Path(__file__).resolve().parent
@@ -88,7 +95,6 @@ JS_CURSOR = r"""([x, y, click, kind, scale]) => {
     move:    {hx: 13,   hy: 13,   p: '<path d="M13 2 L17.6 7 H14.4 V11.6 H11.6 V7 H8.4 Z" ' + ST + '/><path d="M13 24 L17.6 19 H14.4 V14.4 H11.6 V19 H8.4 Z" ' + ST + '/><path d="M2 13 L7 8.4 V11.6 H11.6 V14.4 H7 V17.6 Z" ' + ST + '/><path d="M24 13 L19 8.4 V11.6 H14.4 V14.4 H19 V17.6 Z" ' + ST + '/>'},
     hand:    {hx: 10.5, hy: 1.5,  p: '<path d="M9 3 Q9 1.5 10.5 1.5 Q12 1.5 12 3 V9.8 Q12 9 13.4 9 Q14.8 9 14.8 10 Q14.8 9.4 16.2 9.4 Q17.6 9.4 17.6 10.6 Q17.6 10.1 19 10.1 Q20.4 10.1 20.4 11.4 V17 Q20.4 20.5 17.8 22.5 L17.4 24.5 H10.2 L9.3 22 Q7.4 20.7 6 18.5 L3.4 14.2 Q2.8 13.1 3.8 12.6 Q4.8 12.1 5.5 12.8 L9 16 Z" fill="#fff" stroke="#000" stroke-width="1" stroke-linejoin="round"/>'}
   };
-  // what the page itself asks for (Excel sets real CSS cursors); our guess is used when it says nothing special
   let kk = kind;
   const el = document.elementFromPoint(x, y);
   if (el) {
@@ -196,13 +202,6 @@ def parse_addr(a):
 
 
 # --------------------------------------------------------------------------- data: one connected supply chain
-# A "world" is built once per session: suppliers -> SKUs -> purchase orders -> shipments -> stock levels.
-# Every sheet is a different view of the SAME world, so PO numbers, SKUs, suppliers and dates agree
-# across sheets, lead times follow the transport mode, and late shipments show up as late POs.
-#
-# AutoComplete trap: if "Cable Ties" was typed earlier in a column, typing "Cable" would be completed
-# to "Cable Ties". check_autocomplete() proves that can't happen for any sheet we generate.
-
 SUP_KEYS = ("name", "country", "mode", "prep", "transit", "origin", "dest", "carriers", "ontime", "reject")
 SUPPLIERS = [
     ("Brightway Electronics", "China", "Sea", 10, 30, "Yantian Port", "Mombasa Port",
@@ -228,7 +227,6 @@ SUPPLIERS = [
 ]
 FREIGHT_PER_KG = {"Sea": 0.35, "Air": 4.5, "Road": 0.55}
 
-# description, supplier index, category, unit cost USD, kg per unit, avg monthly demand, safety stock
 SKU_MASTER = [
     ("LED Panel Light 24W", 0, "Electronics", 6.80, 0.9, 900, 150),
     ("Power Bank 20000mAh", 0, "Electronics", 11.50, 0.5, 600, 100),
@@ -349,7 +347,7 @@ class World:
             depart = order + timedelta(days=max(2, sup["prep"] + r.randint(-2, 3)))
             jitter = r.randint(-3, 4) if sup["mode"] == "Sea" else r.randint(-1, 1)
             eta = depart + timedelta(days=max(1, sup["transit"] + jitter))
-            promised = eta + timedelta(days=3)               # 3 days for customs clearance
+            promised = eta + timedelta(days=3)
             delay = 0 if r.random() < sup["ontime"] else r.randint(2, 14)
             received = promised + timedelta(days=delay)
             if received > today:
@@ -379,7 +377,6 @@ class World:
                 cleared=cleared, agent=r.choice(AGENTS)))
 
     def _make_receipts(self):
-        """Goods-received notes for every delivered order, and supplier returns / claims against some of them."""
         r, today = random, self.today
         got = sorted((p for p in self.pos if p["received"]), key=lambda p: p["received"])
         self.grns = []
@@ -439,7 +436,6 @@ def _check_seq(seq, where):
 
 
 def check_autocomplete(tpl):
-    """Raises if typing any text cell could be 'completed' by Excel into an earlier entry."""
     for j in range(len(tpl["headers"])):
         seq = ([tpl["title"], tpl["subtitle"]] if j == 0 else []) + [tpl["headers"][j]]
         seq += [row[j] for row in tpl["rows"]]
@@ -458,7 +454,6 @@ def _finish(tpl):
 
 
 def _slice(items, n, recent=False):
-    """A run of n consecutive rows. recent=True favours the newest ones (more in-transit / delayed)."""
     n = min(n, len(items))
     if recent and random.random() < 0.7:
         start = max(0, len(items) - n - random.randint(0, 15))
@@ -682,8 +677,6 @@ def make_utilisation(n):
                 "=SUM(I{first}:I{last})", '=COUNTIF(J{first}:J{last},"Congested")&" congested"']))
 
 
-# ---- pie-chart sheets: a long detail list (50+ rows) on the left, a small summary table built with
-# ---- SUMIF/COUNTIF formulas to its right, and the pie chart made from that summary.
 def _pie_sheet(name, title, subtitle, headers, rows, footer, label_col, value_col, edit_cols, pairs,
                chart_title, label_header, value_header):
     tot = {}
@@ -741,7 +734,7 @@ def make_pie_stock(n):
 
 def make_pie_status(n):
     pos, best = None, 0
-    for _ in range(30):                              # a pie needs several slices: use the newest orders
+    for _ in range(30):
         end = len(WORLD.pos) - random.randint(0, 4)
         cand = WORLD.pos[max(0, end - n):end]
         kinds = len({p["status"] for p in cand})
@@ -795,7 +788,7 @@ def neighbour(ch):
 
 # --------------------------------------------------------------------------- the bot
 class Human:
-    def __init__(self, ctx, deadline, speed, rows_range, show_cursor=True, resize=True, record=False,
+    def __init__(self, ctx, deadline, speed, rows_range, show_cursor=False, resize=True, record=False,
                  charts=True, center=True, pointer_scale=1.25):
         self.ctx, self.deadline, self.speed, self.rows_range = ctx, deadline, speed, rows_range
         self.show_cursor, self.resize, self.record = show_cursor, resize, record
@@ -804,16 +797,48 @@ class Human:
         self.rhythm = 1.0
         self.warned = set()
         self.dumped = set()
-        self.min_rows = 50                       # every sheet gets at least this many rows
+        self.min_rows = 50
         self.rec_index = 0
         self.stamp = datetime.now().strftime("%Y-%m-%d_%H-%M")
-        self.widths = []          # per-column pixel widths of the active sheet (default 64)
+        self.widths = []
         self.page = self.frame = self.nb_sel = None
         self.mx, self.my = 640, 360
         self.active_tpl = None
         self.x0, self.y0, self.w, self.h = GRID_X0, 196, 1280, 720
         self.vis_rows, self.vis_cols = 22, 18
         self.fb_ready = False
+        self.browser_offset_x = 0
+        self.browser_offset_y = 0
+
+    def _move_real_cursor(self, x, y):
+        """Move the actual OS cursor so screen recorders capture genuine pointer motion."""
+        try:
+            screen_x = int(round(x + self.browser_offset_x))
+            screen_y = int(round(y + self.browser_offset_y))
+            ctypes.windll.user32.SetCursorPos(screen_x, screen_y)
+        except Exception:
+            pass
+
+    def _update_browser_offset(self):
+        """Capture viewport/window screen offset so viewport coordinates map to OS screen coordinates."""
+        if not self.page:
+            return
+        try:
+            rect = self.page.evaluate("""() => {
+                const r = document.documentElement.getBoundingClientRect();
+                const chromeTop = Math.max(0, window.outerHeight - window.innerHeight);
+                const leftOffset = (window.screenX || window.screenLeft || 0) + (r.left || 0);
+                const topOffset = (window.screenY || window.screenTop || 0) + chromeTop + (r.top || 0);
+                return { x: leftOffset, y: topOffset };
+            }""")
+            if isinstance(rect, dict):
+                self.browser_offset_x = rect.get("x", 0) or 0
+                self.browser_offset_y = rect.get("y", 0) or 0
+                return
+        except PWError:
+            pass
+        self.browser_offset_x = 0
+        self.browser_offset_y = 0
 
     # ---- utility
     def log(self, msg):
@@ -865,6 +890,7 @@ class Human:
             found = self.find_grid()
             if found:
                 self.page, self.frame, self.nb_sel = found
+                self._update_browser_offset()
                 time.sleep(2)
                 self.dismiss_popups()
                 self.calibrate()
@@ -876,6 +902,7 @@ class Human:
 
     def calibrate(self):
         """Works out where the grid is on screen for the current window size."""
+        self._update_browser_offset()
         try:
             self.w, self.h = self.page.evaluate("() => [window.innerWidth, window.innerHeight]")
             box = self.frame.locator(self.nb_sel).first.bounding_box()
@@ -931,7 +958,7 @@ class Human:
             vid.save_as(str(dest))
             vid.delete()
             self.log(f"Saved recording: {dest.name}")
-        except Exception as e:                       # never let a video problem stop the run
+        except Exception as e:
             self.log(f"(could not save recording: {e})")
 
     def rotate_page(self):
@@ -945,6 +972,7 @@ class Human:
                 except PWError:
                     pass
         self.page = new
+        self._update_browser_offset()
         self.save_video(old_vid)
 
     def open_workbook(self):
@@ -954,7 +982,7 @@ class Human:
             self.rotate_page()
         for pg in list(self.ctx.pages):
             try:
-                pg.goto("about:blank")      # so an old workbook can't be mistaken for the new one
+                pg.goto("about:blank")
             except PWError:
                 pass
         page = next((p for p in self.ctx.pages if not p.is_closed()), None) or self.ctx.new_page()
@@ -971,38 +999,39 @@ class Human:
             ok = self.wait_for_grid(180)
         if not ok:
             raise SystemExit("Could not reach an Excel grid. Check you are signed in, then retry.")
-        for p in list(self.ctx.pages):       # keep only the workbook tab
+        for p in list(self.ctx.pages):
             if p is not self.page and not p.is_closed():
                 p.close()
+        self._update_browser_offset()
         self.mx, self.my = self.w / 2, self.h / 2
         self.widths = []
         self.show(self.mx, self.my)
+        self._move_real_cursor(self.mx, self.my)
         self.pause(1.5, 3)
 
     # ---- mouse
     def cursor_kind(self, x, y):
-        """Which pointer Excel would show here: cross over cells, arrows over the headers, I-beam over text boxes."""
-        left = self.x0 - COL_W / 2                      # left edge of column A
-        nb_y = self.y0 - A1_BELOW_NAMEBOX               # Name Box / formula bar row
+        left = self.x0 - COL_W / 2
+        nb_y = self.y0 - A1_BELOW_NAMEBOX
         if abs(y - nb_y) <= 13 and (x < 130 or x > 235):
             return "ibeam"
-        bottom = self.h - 75                            # above the sheet tabs and scroll bar
+        bottom = self.h - 75
         if y >= self.y0 - 10 and y <= bottom:
             if x < left:
-                return "right"                          # row numbers
+                return "right"
             if x <= self.w - 20:
-                return "cross"                          # the cells themselves
+                return "cross"
         elif self.y0 - 30 <= y < self.y0 - 10 and x >= left:
             edge = left
             for c in range(1, 40):
                 edge += self.col_width(c)
                 if abs(x - edge) <= 4:
-                    return "resize"                     # on a column border
-            return "down"                               # column letters
+                    return "resize"
+            return "down"
         return "arrow"
 
     def show(self, x, y, click=False, kind=None):
-        """Draws the fake on-screen pointer (Playwright's own mouse is invisible in recordings)."""
+        """Optional fake overlay (disabled by default in favor of real OS cursor movement)."""
         if self.show_cursor and self.page:
             try:
                 self.page.evaluate(JS_CURSOR, [x, y, click, kind or self.cursor_kind(x, y),
@@ -1019,7 +1048,7 @@ class Human:
         if dist < 2:
             return
         if not precise and dist > 260 and random.random() < 0.35:
-            ux, uy = (x - sx) / dist, (y - sy) / dist        # overshoot a little, then settle back
+            ux, uy = (x - sx) / dist, (y - sy) / dist
             over = dist * random.uniform(0.04, 0.12)
             self._glide(sx, sy, x + ux * over, y + uy * over, dist)
             self.pause(0.05, 0.18)
@@ -1034,17 +1063,18 @@ class Human:
         duration = min(0.85, max(0.12, 0.16 + dist / 1100)) * random.uniform(0.85, 1.2)
         steps = max(10, int(duration / 0.011))
         bend = random.uniform(-0.18, 0.18) * dist * wobble
-        nx, ny = -(y - sy) / dist, (x - sx) / dist            # unit normal to the straight line
+        nx, ny = -(y - sy) / dist, (x - sx) / dist
         cx, cy = (sx + x) / 2 + nx * bend, (sy + y) / 2 + ny * bend
         for i in range(1, steps + 1):
             t = i / steps
-            e = 10 * t ** 3 - 15 * t ** 4 + 6 * t ** 5        # slow start, fast middle, slow finish
+            e = 10 * t ** 3 - 15 * t ** 4 + 6 * t ** 5
             bx = (1 - e) ** 2 * sx + 2 * (1 - e) * e * cx + e * e * x
             by = (1 - e) ** 2 * sy + 2 * (1 - e) * e * cy + e * e * y
             tremor = (1 - t) * 0.6 * wobble
             bx += random.gauss(0, tremor)
             by += random.gauss(0, tremor)
             self.page.mouse.move(bx, by)
+            self._move_real_cursor(bx, by)
             self.show(bx, by)
             time.sleep(random.uniform(0.002, 0.007))
         self.mx, self.my = x, y
@@ -1089,19 +1119,18 @@ class Human:
 
     # ---- keyboard
     def char_delay(self, ch):
-        """About 5 characters a second on average (roughly 55 words a minute), in bursts, with the odd stop."""
         self.rhythm = min(1.35, max(0.72, self.rhythm + random.gauss(0, 0.07) + 0.12 * (1 - self.rhythm)))
         d = random.lognormvariate(math.log(0.185), 0.36) * self.rhythm
         if ch == " ":
-            d += random.uniform(0.04, 0.18)               # gap between words
+            d += random.uniform(0.04, 0.18)
         elif ch in ".,/-:":
             d *= 1.3
         elif ch.isdigit():
             d *= 0.88
         elif ch.isupper():
-            d *= 1.2                                      # shift key
+            d *= 1.2
         if random.random() < 0.04:
-            d += random.uniform(0.4, 1.3)                 # stops to think / looks back at the source
+            d += random.uniform(0.4, 1.3)
         return min(d, 1.8) * self.speed
 
     def type_text(self, text, typo_prob=0.0):
@@ -1117,7 +1146,7 @@ class Human:
                     self.kb.type(text[i + 1])
                     extra = 1
                     time.sleep(self.char_delay(ch))
-                self.pause(0.3, 0.9)                       # "notices" the mistake
+                self.pause(0.3, 0.9)
                 for _ in range(1 + extra):
                     self.kb.press("Backspace")
                     self.pause(0.1, 0.25)
@@ -1127,7 +1156,6 @@ class Human:
             i += 1
 
     def type_cell(self, text, typo_prob=0.0):
-        """Types into the current cell, then checks the formula bar and redoes the cell if keys were dropped."""
         self.type_text(text, typo_prob)
         if not self.fb_ready:
             return
@@ -1138,7 +1166,7 @@ class Human:
                 return
             self.log(f"  keys were dropped (got '{got}', wanted '{text}') - redoing the cell")
             self.pause(0.5, 1.2)
-            self.kb.press("Escape")                    # cancel the half-typed entry
+            self.kb.press("Escape")
             self.pause(0.8 + attempt * 0.6, 1.4 + attempt * 0.6)
             self.type_text(text)
 
@@ -1155,7 +1183,6 @@ class Human:
             return ""
 
     def goto_cell(self, a):
-        """Reliable jump via the Name Box (typed at human speed)."""
         self.click_locator(self.frame.locator(self.nb_sel).first)
         self.pause(0.15, 0.4)
         self.kb.press("Control+A")
@@ -1228,7 +1255,7 @@ class Human:
                 self.type_cell(text, typo_prob=prob)
             self.pause(0.3, 0.9)
             self.kb.press("Tab" if j < len(cells) - 1 else "Enter")
-            self.pause(0.8, 1.6)       # Excel Online lags: let it settle before the next cell
+            self.pause(0.8, 1.6)
 
     def fill_sheet(self, tpl):
         n = len(tpl["rows"])
@@ -1236,7 +1263,7 @@ class Human:
         ncol = len(tpl["headers"])
         self.log(f"Filling '{tpl['name']}' with {n} rows")
         self.widths = []
-        self.click(*self.cell_xy(1, 1))          # make sure the grid has keyboard focus
+        self.click(*self.cell_xy(1, 1))
         self.pause(0.8, 1.6)
         if self.current_address() != "A1":
             self.goto_cell("A1")
@@ -1255,11 +1282,11 @@ class Human:
             elif x < 0.17:
                 self.scroll_browse()
             elif x < 0.23:
-                self.pause(3, 12)               # stops to "look at the numbers"
+                self.pause(3, 12)
             self.pause(0.4, 2.0)
         self.go_to(f"A{last + 1}")
         self.type_row(tpl["footer"], last + 1, first, last)
-        self.goto_cell(f"A{last + 1}:{col_letter(ncol)}{last + 1}")   # bold totals row
+        self.goto_cell(f"A{last + 1}:{col_letter(ncol)}{last + 1}")
         self.kb.press("Control+B")
         self.pause(0.5, 1)
         if self.resize:
@@ -1271,7 +1298,7 @@ class Human:
             if self.charts:
                 self.create_pie_chart(tpl)
 
-    # ---- ribbon helpers: Excel's buttons are found by their accessible names
+    # ---- ribbon helpers
     def find_ui(self, pattern, roles=("button", "menuitem", "option", "radio", "tab")):
         rx = re.compile(pattern, re.I)
         for fr in self.page.frames:
@@ -1302,7 +1329,6 @@ class Human:
             time.sleep(0.4)
 
     def dump_ribbon(self, label=""):
-        """Writes the names of every visible button to ribbon_names.txt (for fixing selectors)."""
         names = set()
         for fr in self.page.frames:
             try:
@@ -1327,7 +1353,7 @@ class Human:
         pat = r"^merge (&|and) center$"
         if self.click_ui(pat, ("button", "menuitem"), wait=1.5):
             return True
-        if self.click_ui(r"^merge", ("button",), wait=1.5):            # the Merge dropdown
+        if self.click_ui(r"^merge", ("button",), wait=1.5):
             if self.click_ui(pat, ("menuitem", "button", "option"), wait=2.5):
                 return True
             self.kb.press("Escape")
@@ -1346,10 +1372,9 @@ class Human:
         return False
 
     def style_headings(self, tpl):
-        """Bold title and headings; title lines merged and centred across the table; headings centred."""
         hdr, ncol = tpl["header_row"], len(tpl["headers"])
 
-        def span(text):                      # how many columns the title needs to show in full
+        def span(text):
             need, k = len(text) * 7.3 + 16, ncol
             while k < 26 and sum(self.col_width(c) for c in range(1, k + 1)) < need:
                 k += 1
@@ -1385,11 +1410,13 @@ class Human:
                     t = i / steps
                     px, py = x1 + (x2 - x1) * t, y1 + (y2 - y1) * t
                     self.page.mouse.move(px, py)
+                    self._move_real_cursor(px, py)
                     self.show(px, py)
                     time.sleep(random.uniform(0.012, 0.03))
             finally:
                 self.page.mouse.up()
             self.mx, self.my = x2, y2
+            self._move_real_cursor(self.mx, self.my)
             self.pause(0.5, 1.0)
             if parse_addr(self.current_address()) == (c1, r1):
                 return
@@ -1397,7 +1424,6 @@ class Human:
         self.goto_cell(rng)
 
     def diagnose(self):
-        """Saves the names of the ribbon buttons Excel shows, so selectors can be checked."""
         self.open_workbook()
         self.dump_ribbon("Home tab")
         if self.click_ui(r"^insert$", ("tab",), wait=3):
@@ -1425,8 +1451,7 @@ class Human:
         return widths
 
     def widen_columns(self, targets):
-        """targets = {column number: wanted pixel width}. Drags the borders right to left."""
-        hy = self.y0 - ROW_H                       # centre of the column-letter header row
+        hy = self.y0 - ROW_H
         left = self.x0 - COL_W / 2
         for col in sorted(targets, reverse=True):
             cur = self.col_width(col)
@@ -1434,7 +1459,7 @@ class Human:
             if delta < 6:
                 continue
             bx = left + sum(self.col_width(c) for c in range(1, col + 1))
-            if bx + delta > self.w - 40:            # border not on screen: leave this column alone
+            if bx + delta > self.w - 40:
                 continue
             self.move_to(bx, hy, precise=True)
             self.pause(0.25, 0.5)
@@ -1444,18 +1469,19 @@ class Human:
                 for i in range(1, steps + 1):
                     px = bx + delta * i / steps
                     self.page.mouse.move(px, hy)
+                    self._move_real_cursor(px, hy)
                     self.show(px, hy, kind="resize")
                     time.sleep(random.uniform(0.01, 0.025))
             finally:
                 self.page.mouse.up()
             self.mx, self.my = bx + delta, hy
+            self._move_real_cursor(self.mx, self.my)
             while len(self.widths) < col:
                 self.widths.append(COL_W)
             self.widths[col - 1] = cur + delta
             self.pause(0.3, 0.8)
 
     def resize_columns(self, tpl):
-        """Widens the table's columns, like a person who sees cut-off text."""
         self.log("Widening columns")
         targets = {i + 1: w for i, w in enumerate(self.estimate_widths(tpl)) if w - COL_W >= 6}
         self.widen_columns(targets)
@@ -1463,7 +1489,6 @@ class Human:
         self.go_to("A1")
 
     def fill_summary(self, tpl):
-        """Types the small chart-data table (live SUMIF / COUNTIF formulas) to the right of the list."""
         sm = tpl["summary"]
         hdr, first, last = tpl["header_row"], tpl["first"], tpl["last"]
         sc = len(tpl["headers"]) + 2
@@ -1492,7 +1517,7 @@ class Human:
         self.go_to(addr(sc, tr))
         self.type_row(["Total", f"=SUM({VC}{hdr + 1}:{VC}{hdr + k})", f"=SUM({SC}{hdr + 1}:{SC}{hdr + k})"],
                       tr, first, last)
-        for rng in (f"{LC}{hdr - 1}", f"{LC}{hdr}:{SC}{hdr}", f"{LC}{tr}:{SC}{tr}"):     # bold
+        for rng in (f"{LC}{hdr - 1}", f"{LC}{hdr}:{SC}{hdr}", f"{LC}{tr}:{SC}{tr}"):
             self.goto_cell(rng)
             self.kb.press("Control+B")
             self.pause(0.4, 0.9)
@@ -1511,7 +1536,6 @@ class Human:
 
     # ---- charts
     def chart_state(self):
-        """(how many chart-like objects are on the sheet, bounding box of the main one)."""
         n, box = 0, None
         for fr in self.page.frames:
             try:
@@ -1524,7 +1548,6 @@ class Human:
         return n, box
 
     def snap(self, label):
-        """Saves a screenshot to ./debug so a failed step can be looked at."""
         try:
             d = HERE / "debug"
             d.mkdir(exist_ok=True)
@@ -1542,7 +1565,7 @@ class Human:
             return False
         self.pause(0.8, 1.6)
         self.dump_once("Insert tab")
-        self.click_ui(r"pie or doughnut", ("button", "menuitem"), wait=2.0)      # opens the gallery (if it exists)
+        self.click_ui(r"pie or doughnut", ("button", "menuitem"), wait=2.0)
         return self.click_ui(PIE_ITEM, ("menuitem", "button", "option", "radio"), wait=3)
 
     def _pie_via_chart_menu(self):
@@ -1555,7 +1578,7 @@ class Human:
         return False
 
     def _pie_via_search(self):
-        self.kb.press("Alt+q")                      # focuses "Search for tools, help, and more"
+        self.kb.press("Alt+q")
         self.pause(0.6, 1.2)
         self.type_text("pie chart")
         self.pause(1.5, 2.5)
@@ -1567,7 +1590,6 @@ class Human:
         return False
 
     def insert_pie(self):
-        """Tries three ways to insert a pie chart and only stops when a new chart is really there."""
         before, _ = self.chart_state()
         for name, attempt in (("the Insert tab", self._pie_via_ribbon),
                               ("the Charts menu", self._pie_via_chart_menu),
@@ -1605,7 +1627,7 @@ class Human:
         dx, dy = tx - box["x"], ty - box["y"]
         if abs(dx) + abs(dy) < 25:
             return
-        gx, gy = box["x"] + 14, box["y"] + 14       # blank corner: away from the pie and the title
+        gx, gy = box["x"] + 14, box["y"] + 14
         self.move_to(gx, gy, precise=True)
         self.pause(0.4, 0.9)
         self.page.mouse.down()
@@ -1616,15 +1638,16 @@ class Human:
                 t = t * t * (3 - 2 * t)
                 px, py = gx + dx * t, gy + dy * t
                 self.page.mouse.move(px, py)
+                self._move_real_cursor(px, py)
                 self.show(px, py)
                 time.sleep(random.uniform(0.01, 0.03))
         finally:
             self.page.mouse.up()
         self.mx, self.my = gx + dx, gy + dy
+        self._move_real_cursor(self.mx, self.my)
         self.pause(0.8, 1.5)
 
     def create_pie_chart(self, tpl):
-        """Selects the chart-data table, then inserts a pie chart with the pointer visibly doing it."""
         sm, hdr = tpl["summary"], tpl["header_row"]
         sc, k = tpl["sum_col"], len(tpl["summary"]["labels"])
         self.log("Creating the pie chart")
@@ -1638,14 +1661,13 @@ class Human:
             return False
         self.pause(1.0, 2.0)
         self.place_chart(tpl)
-        self.click(*self.cell_xy(1, hdr - 1))       # click away to deselect the chart
+        self.click(*self.cell_xy(1, hdr - 1))
         self.pause(0.8, 1.6)
         self.click_ui(r"^home$", ("tab",), wait=2)
         self.pause(0.5, 1.0)
         return True
 
     def edit_cell(self, tpl):
-        """Revises a number in a filled sheet, like someone updating a figure."""
         if not tpl or not tpl.get("edit_cols"):
             return
         idx = random.randrange(len(tpl["rows"]))
@@ -1715,7 +1737,8 @@ def main():
     ap.add_argument("--rows-min", type=int, default=70)
     ap.add_argument("--rows-max", type=int, default=120)
     ap.add_argument("--test", action="store_true", help="one small table, then stop")
-    ap.add_argument("--no-cursor", action="store_true", help="hide the fake on-screen pointer")
+    ap.add_argument("--cursor", action="store_true", help="show the fake on-screen pointer overlay (off by default)")
+    ap.add_argument("--no-cursor", action="store_true", help="keep the fake on-screen pointer overlay off")
     ap.add_argument("--pointer-size", type=float, default=1.25, help="1.0 = real cursor size; bigger shows better in recordings")
     ap.add_argument("--no-resize", action="store_true", help="don't widen the columns")
     ap.add_argument("--headless", action="store_true", help="run with no visible browser window")
@@ -1739,7 +1762,7 @@ def main():
     deadline = time.time() + a.hours * 3600
     with sync_playwright() as p:
         opts = dict(channel="chrome", headless=a.headless, ignore_default_args=["--enable-automation"])
-        if a.headless or a.record:                    # fixed size so the video matches the page
+        if a.headless or a.record:
             opts["viewport"] = {"width": width, "height": height}
         else:
             opts.update(no_viewport=True, args=["--start-maximized", "--disable-infobars"])
@@ -1747,7 +1770,7 @@ def main():
             REC_DIR.mkdir(exist_ok=True)
             opts.update(record_video_dir=str(REC_DIR / "_tmp"),
                         record_video_size={"width": width, "height": height})
-        try:    # sandbox on = no "unsupported flag: --no-sandbox" banner
+        try:
             ctx = p.chromium.launch_persistent_context(str(PROFILE_DIR), chromium_sandbox=True, **opts)
         except PWError:
             ctx = p.chromium.launch_persistent_context(str(PROFILE_DIR), **opts)
@@ -1774,8 +1797,9 @@ def main():
             print("Sign-in finished. Your session is saved.", flush=True)
             return
 
+        show_overlay = bool(a.cursor) and not bool(a.no_cursor)
         bot = Human(ctx, deadline, a.speed, (a.rows_min, a.rows_max),
-                    show_cursor=not a.no_cursor, resize=not a.no_resize, record=a.record,
+                    show_cursor=show_overlay, resize=not a.no_resize, record=a.record,
                     charts=not a.no_charts, center=not a.no_center,
                     pointer_scale=min(3.0, max(0.6, a.pointer_size)))
         try:
@@ -1790,6 +1814,13 @@ def main():
                 bot.log("Test finished. Check both sheets.")
                 time.sleep(10)
             else:
+                try:
+                    ctypes.windll.kernel32.SetThreadExecutionState(
+                        ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED
+                    )
+                    bot.log("System sleep and monitor turn-off disabled for this session.")
+                except Exception:
+                    pass
                 bot.log(f"Running until {datetime.fromtimestamp(deadline):%H:%M}"
                         f"{' (hidden)' if a.headless else ''}{' (recording)' if a.record else ''}")
                 bot.run(a.mode)
@@ -1798,6 +1829,10 @@ def main():
         except KeyboardInterrupt:
             bot.log("Stopped by user.")
         finally:
+            try:
+                ctypes.windll.kernel32.SetThreadExecutionState(ES_CONTINUOUS)
+            except Exception:
+                pass
             vid = bot.page.video if (a.record and bot.page) else None
             try:
                 ctx.close()
