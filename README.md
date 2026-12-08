@@ -1,8 +1,12 @@
 # Excel Human Bot
 
-Fills Excel Online with a connected supply-chain data set (inventory, purchase orders, shipments,
-supplier scorecard, demand planning, logistics costs, pie-chart analyses) at human speed, with a visible
-on-screen pointer, plus a click-to-run control panel.
+Fills Excel Online with a connected supply-chain data set at human typing speed (about 50 words a minute),
+with a visible Windows-style pointer, plus a click-to-run control panel. Default run: 4 hours 45 minutes.
+
+Sheets (all from one shared data set, so POs, SKUs, suppliers and dates agree): inventory status, purchase
+orders, shipments, vendor scorecard, demand planning, logistics costs, goods received, customs clearance,
+returns log, warehouse utilisation, and pie-chart analyses (spend, freight, stock, order pipeline, returns).
+Every sheet has 50+ rows (default 70 to 120).
 
 ## Setup (Windows)
 ```
@@ -16,7 +20,7 @@ python excel_human_bot.py --login      # sign in to Microsoft once; the session 
 Double-click `start_panel.bat` (opens http://127.0.0.1:8765), or from a terminal:
 ```
 python excel_human_bot.py --test       # one small table and one pie chart
-python excel_human_bot.py --hours 3
+python excel_human_bot.py --hours 4.75 --pointer-size 1.25
 ```
 
 If a ribbon button is not found, run `python excel_human_bot.py --diagnose` and check `ribbon_names.txt`.

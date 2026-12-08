@@ -50,13 +50,13 @@ def clamp(v, lo, hi):
 
 
 def build_args(cfg):
-    hours = clamp(float(cfg.get("hours", 3)), 0.02, 24)
+    hours = clamp(float(cfg.get("hours", 4.75)), 0.02, 24)
     mode = cfg.get("mode", "mixed")
     if mode not in MODES:
         raise ValueError("Unknown mode")
     speed = clamp(float(cfg.get("speed", 1)), 0.5, 3)
-    rmin = int(clamp(int(cfg.get("rmin", 50)), 50, 200))
-    rmax = int(clamp(int(cfg.get("rmax", 80)), 50, 200))
+    rmin = int(clamp(int(cfg.get("rmin", 70)), 50, 300))
+    rmax = int(clamp(int(cfg.get("rmax", 120)), 50, 300))
     if rmin > rmax:
         rmin, rmax = rmax, rmin
     args = ["--hours", f"{hours:g}", "--mode", mode, "--speed", f"{speed:g}",
@@ -75,6 +75,7 @@ def build_args(cfg):
         args.append("--no-charts")
     if not cfg.get("center", True):
         args.append("--no-center")
+    args += ["--pointer-size", f"{clamp(float(cfg.get('psize', 1.25)), 0.7, 2.5):g}"]
     size = str(cfg.get("size", "1920x1080"))
     if re.fullmatch(r"\d{3,4}x\d{3,4}", size):
         args += ["--size", size]
@@ -275,8 +276,8 @@ li:first-child{border-top:0}a{color:var(--info);text-decoration:none}
 <div class="grid">
  <section class="card">
   <h2>Run settings</h2>
-  <div class="row"><div><label for="hours">How long (hours)</label>
-   <input id="hours" type="number" min="0.02" max="24" step="0.25" value="3"></div>
+  <div class="row"><div><label for="hours">How long (hours; 4.75 = 4 h 45 min)</label>
+   <input id="hours" type="number" min="0.02" max="24" step="0.25" value="4.75"></div>
   <div><label for="start_at">Start at (leave empty to start now)</label>
    <div class="row"><input id="start_at" type="time">
    <button type="button" id="clear_time" style="flex:0 0 auto;padding:6px 12px">Clear</button></div></div></div>
@@ -285,11 +286,14 @@ li:first-child{border-top:0}a{color:var(--info);text-decoration:none}
    <option value="single">One workbook, several sheets</option>
    <option value="per-template">A new workbook for each sheet type</option></select>
   <div class="row"><div><label for="speed">Typing speed</label>
-   <select id="speed"><option value="0.8">Faster</option><option value="1" selected>Normal</option>
+   <select id="speed"><option value="0.8">Faster</option><option value="1" selected>Normal (human pace)</option>
    <option value="1.4">Slower</option><option value="2">Very slow</option></select></div>
   <div><label>Rows per sheet (min 50)</label><div class="row">
-   <input id="rmin" type="number" min="50" max="200" value="50" aria-label="Minimum rows">
-   <input id="rmax" type="number" min="50" max="200" value="80" aria-label="Maximum rows"></div></div></div>
+   <input id="rmin" type="number" min="50" max="300" value="70" aria-label="Minimum rows">
+   <input id="rmax" type="number" min="50" max="300" value="120" aria-label="Maximum rows"></div></div></div>
+  <label for="psize">Pointer size (bigger shows better in recordings)</label>
+  <select id="psize"><option value="1">Normal</option><option value="1.25" selected>Large</option>
+   <option value="1.6">Extra large</option></select>
   <div style="margin-top:8px">
    <div class="check"><input type="checkbox" id="hidden"><label for="hidden" style="margin:0;color:inherit">
     Run hidden <small>(no browser window, your PC stays free)</small></label></div>
@@ -325,14 +329,14 @@ li:first-child{border-top:0}a{color:var(--info);text-decoration:none}
 </div></main>
 <script>
 const $ = id => document.getElementById(id);
-const fields = ["hours","start_at","mode","speed","rmin","rmax"];
+const fields = ["hours","start_at","mode","speed","rmin","rmax","psize"];
 const boxes = ["hidden","record","cursor","resize","charts","center","test"];
 const KEEP = fields.filter(f=>f!=="start_at");      // the start time is never remembered
-function load(){try{const s=JSON.parse(localStorage.getItem("botpanel3")||"{}");
+function load(){try{const s=JSON.parse(localStorage.getItem("botpanel4")||"{}");
  KEEP.forEach(f=>{if(s[f]!==undefined)$(f).value=s[f]});
  boxes.forEach(b=>{if(s[b]!==undefined)$(b).checked=s[b]});}catch(e){}}
 function save(){try{const s={};KEEP.forEach(f=>s[f]=$(f).value);boxes.forEach(b=>s[b]=$(b).checked);
- localStorage.setItem("botpanel3",JSON.stringify(s));}catch(e){}}
+ localStorage.setItem("botpanel4",JSON.stringify(s));}catch(e){}}
 function cfg(){const c={};fields.forEach(f=>c[f]=$(f).value);boxes.forEach(b=>c[b]=$(b).checked);return c;}
 async function post(path,body){
  const r=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json","X-Panel":"1"},

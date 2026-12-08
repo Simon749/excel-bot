@@ -72,36 +72,58 @@ JS_FORMULA_BAR = r"""() => {
 }"""
 
 
-JS_CURSOR = r"""([x, y, click, kind]) => {
+JS_CURSOR = r"""([x, y, click, kind, scale]) => {
+  const ST = 'fill="#000" stroke="#fff" stroke-width="1" stroke-linejoin="round"';
+  const RH = '<path d="M2 13 L7.4 8.2 V11.7 H10.6 V14.3 H7.4 V17.8 Z" ' + ST + '/>' +
+             '<path d="M24 13 L18.6 8.2 V11.7 H15.4 V14.3 H18.6 V17.8 Z" ' + ST + '/>' +
+             '<rect x="11.8" y="3.5" width="2.4" height="19" ' + ST + '/>';
   const K = {
-    arrow:  {dx: -3,  dy: -2,  p: '<path d="M3 2 L3 18.5 L7.4 14.6 L10.3 21 L13.2 19.7 L10.4 13.4 L16.2 13.2 Z" fill="#000" stroke="#fff" stroke-width="1.4" stroke-linejoin="round"/>'},
-    cross:  {dx: -13, dy: -13, p: '<path d="M10 2 H16 V10 H24 V16 H16 V24 H10 V16 H2 V10 H10 Z" fill="#fff" stroke="#4a4a4a" stroke-width="1.4" stroke-linejoin="miter"/>'},
-    down:   {dx: -13, dy: -13, p: '<path d="M13 23 L5 13 H10.5 V3 H15.5 V13 H21 Z" fill="#000" stroke="#fff" stroke-width="1.2" stroke-linejoin="round"/>'},
-    right:  {dx: -13, dy: -13, p: '<path d="M23 13 L13 5 V10.5 H3 V15.5 H13 V21 Z" fill="#000" stroke="#fff" stroke-width="1.2" stroke-linejoin="round"/>'},
-    resize: {dx: -13, dy: -13, p: '<path d="M2 13 L8 7 V11 H10.5 V4 H15.5 V11 H18 V7 L24 13 L18 19 V15 H15.5 V22 H10.5 V15 H8 V19 Z" fill="#000" stroke="#fff" stroke-width="1" stroke-linejoin="round"/>'},
-    ibeam:  {dx: -13, dy: -13, p: '<path d="M9 3 H17 V5 H14 V21 H17 V23 H9 V21 H12 V5 H9 Z" fill="#000" stroke="#fff" stroke-width=".8"/>'}
+    arrow:   {hx: 3,    hy: 2,    p: '<path d="M3 2 L3 18.5 L7.4 14.6 L10.3 21 L13.2 19.7 L10.4 13.4 L16.2 13.2 Z" fill="#fff" stroke="#000" stroke-width="1.1" stroke-linejoin="round"/>'},
+    cross:   {hx: 13,   hy: 13,   p: '<path d="M10 3 H16 V10 H23 V16 H16 V23 H10 V16 H3 V10 H10 Z" fill="#fff" stroke="#000" stroke-width="1.2" stroke-linejoin="miter"/>'},
+    ibeam:   {hx: 13,   hy: 13,   p: '<path d="M9.5 2.4 H16.5 V3.8 H13.65 V20.2 H16.5 V21.6 H9.5 V20.2 H12.35 V3.8 H9.5 Z" fill="#000" stroke="#fff" stroke-width=".7"/>'},
+    down:    {hx: 13,   hy: 13,   p: '<path d="M13 23 L5 13 H10.5 V3 H15.5 V13 H21 Z" fill="#000" stroke="#fff" stroke-width="1.2" stroke-linejoin="round"/>'},
+    right:   {hx: 13,   hy: 13,   p: '<path d="M23 13 L13 5 V10.5 H3 V15.5 H13 V21 Z" fill="#000" stroke="#fff" stroke-width="1.2" stroke-linejoin="round"/>'},
+    resize:  {hx: 13,   hy: 13,   p: RH},
+    vresize: {hx: 13,   hy: 13,   p: '<g transform="rotate(90 13 13)">' + RH + '</g>'},
+    move:    {hx: 13,   hy: 13,   p: '<path d="M13 2 L17.6 7 H14.4 V11.6 H11.6 V7 H8.4 Z" ' + ST + '/><path d="M13 24 L17.6 19 H14.4 V14.4 H11.6 V19 H8.4 Z" ' + ST + '/><path d="M2 13 L7 8.4 V11.6 H11.6 V14.4 H7 V17.6 Z" ' + ST + '/><path d="M24 13 L19 8.4 V11.6 H14.4 V14.4 H19 V17.6 Z" ' + ST + '/>'},
+    hand:    {hx: 10.5, hy: 1.5,  p: '<path d="M9 3 Q9 1.5 10.5 1.5 Q12 1.5 12 3 V9.8 Q12 9 13.4 9 Q14.8 9 14.8 10 Q14.8 9.4 16.2 9.4 Q17.6 9.4 17.6 10.6 Q17.6 10.1 19 10.1 Q20.4 10.1 20.4 11.4 V17 Q20.4 20.5 17.8 22.5 L17.4 24.5 H10.2 L9.3 22 Q7.4 20.7 6 18.5 L3.4 14.2 Q2.8 13.1 3.8 12.6 Q4.8 12.1 5.5 12.8 L9 16 Z" fill="#fff" stroke="#000" stroke-width="1" stroke-linejoin="round"/>'}
   };
+  // what the page itself asks for (Excel sets real CSS cursors); our guess is used when it says nothing special
+  let kk = kind;
+  const el = document.elementFromPoint(x, y);
+  if (el) {
+    const cs = getComputedStyle(el).cursor, tag = el.tagName;
+    const M = {text: 'ibeam', 'vertical-text': 'ibeam', pointer: 'hand', grab: 'hand', grabbing: 'hand',
+               cell: 'cross', crosshair: 'cross', 'col-resize': 'resize', 'ew-resize': 'resize',
+               'e-resize': 'resize', 'w-resize': 'resize', 'row-resize': 'vresize', 'ns-resize': 'vresize',
+               'n-resize': 'vresize', 's-resize': 'vresize', move: 'move', 'all-scroll': 'move'};
+    if (M[cs]) kk = M[cs];
+    else if ((cs === 'auto' || cs === 'default') && (tag === 'INPUT' || tag === 'TEXTAREA')) kk = 'ibeam';
+  }
+  const k = K[kk] || K.arrow, sc = scale || 1;
   let c = document.getElementById('__hb_cursor');
   if (!c) {
     c = document.createElement('div');
     c.id = '__hb_cursor';
     c.style.cssText = 'position:fixed;left:0;top:0;width:0;height:0;z-index:2147483647;pointer-events:none;';
-    c.innerHTML = '<svg width="26" height="26" viewBox="0 0 26 26" style="position:absolute;' +
+    c.innerHTML = '<svg width="26" height="26" viewBox="0 0 26 26" style="position:absolute;overflow:visible;' +
       'filter:drop-shadow(1px 2px 1.5px rgba(0,0,0,.45))"></svg>';
     (document.body || document.documentElement).appendChild(c);
   }
-  const k = K[kind] || K.arrow;
-  if (c.dataset.kind !== kind) {
-    c.dataset.kind = kind;
-    const sv = c.firstChild;
+  const sv = c.firstChild;
+  if (c.dataset.kind !== kk || c.dataset.scale !== String(sc)) {
+    c.dataset.kind = kk;
+    c.dataset.scale = String(sc);
     sv.innerHTML = k.p;
-    sv.style.left = k.dx + 'px';
-    sv.style.top = k.dy + 'px';
+    sv.style.left = (-k.hx) + 'px';
+    sv.style.top = (-k.hy) + 'px';
+    sv.style.transformOrigin = k.hx + 'px ' + k.hy + 'px';
+    sv.style.transform = 'scale(' + sc + ')';
   }
   c.style.transform = 'translate(' + x + 'px,' + y + 'px)';
   if (click) {
-    const r = document.createElement('div');
-    r.style.cssText = 'position:fixed;width:34px;height:34px;border-radius:50%;pointer-events:none;' +
+    const r = document.createElement('div'), d = 34 * sc;
+    r.style.cssText = 'position:fixed;width:' + d + 'px;height:' + d + 'px;border-radius:50%;pointer-events:none;' +
       'border:3px solid rgba(30,120,255,.85);z-index:2147483646;left:' + x + 'px;top:' + y + 'px;';
     document.documentElement.appendChild(r);
     const a = r.animate([{transform: 'translate(-50%,-50%) scale(.2)', opacity: .95},
@@ -197,6 +219,12 @@ SUPPLIERS = [
      ["Savanna Freight", "Rift Haulage"], 0.86, 1.6),
     ("Durban Industrial Supply", "South Africa", "Sea", 7, 18, "Durban Port", "Mombasa Port",
      ["BlueWave Shipping", "Oceanic Lines"], 0.90, 1.0),
+    ("Guangzhou Auto Components", "China", "Sea", 9, 29, "Nansha Port", "Mombasa Port",
+     ["BlueWave Shipping", "Oceanic Lines"], 0.84, 1.5),
+    ("Port Said Chemicals", "Egypt", "Sea", 6, 16, "Port Said East", "Mombasa Port",
+     ["BlueWave Shipping", "Oceanic Lines"], 0.87, 1.2),
+    ("Addis Leather Works", "Ethiopia", "Road", 6, 6, "Addis Ababa Depot", "Nairobi DC",
+     ["Savanna Freight", "Rift Haulage"], 0.85, 1.3),
 ]
 FREIGHT_PER_KG = {"Sea": 0.35, "Air": 4.5, "Road": 0.55}
 
@@ -244,13 +272,38 @@ SKU_MASTER = [
     ("Steel Mesh 2x1m", 5, "Steel", 16.80, 9.0, 420, 70),
     ("Safety Gloves Leather", 6, "Industrial", 2.90, 0.2, 1900, 300),
     ("Grinding Wheel 180mm", 6, "Industrial", 3.40, 0.4, 1400, 220),
+    ("Brake Pad Set BP-20", 7, "Automotive", 14.50, 1.2, 380, 60),
+    ("Oil Filter OF-11", 7, "Automotive", 3.20, 0.3, 1800, 280),
+    ("Spark Plug Set SP-4", 7, "Automotive", 6.80, 0.25, 900, 150),
+    ("Wiper Blade 24in", 7, "Automotive", 2.60, 0.2, 1500, 240),
+    ("Car Battery 70Ah", 7, "Automotive", 58.00, 17.0, 160, 30),
+    ("Fan Belt FB-31", 7, "Automotive", 4.10, 0.3, 700, 110),
+    ("Industrial Detergent 20L", 8, "Chemicals", 21.00, 20.5, 210, 35),
+    ("Paint White 20L", 8, "Chemicals", 38.50, 25.0, 190, 30),
+    ("Epoxy Resin 5kg", 8, "Chemicals", 27.00, 5.4, 140, 25),
+    ("Solvent Thinner 5L", 8, "Chemicals", 9.60, 4.6, 360, 60),
+    ("Cement Additive 10kg", 8, "Chemicals", 15.20, 10.4, 250, 40),
+    ("Rust Remover 1L", 8, "Chemicals", 5.90, 1.1, 620, 100),
+    ("Safety Boots Size 42", 9, "Leather", 24.00, 1.6, 340, 55),
+    ("Leather Belt Brown", 9, "Leather", 7.50, 0.3, 520, 80),
+    ("Laptop Bag Black", 9, "Leather", 19.80, 0.9, 230, 40),
+    ("Work Apron Leather", 9, "Leather", 11.40, 1.0, 280, 45),
+    ("Document Folder A4", 9, "Leather", 6.10, 0.4, 460, 70),
+    ("Welding Gloves Leather", 9, "Leather", 5.20, 0.35, 540, 90),
 ]
-WAREHOUSES = [("Nairobi DC", 0.5), ("Mombasa Hub", 0.3), ("Kisumu Depot", 0.2)]
+WAREHOUSES = [("Nairobi DC", 0.35), ("Mombasa Hub", 0.25), ("Kisumu Depot", 0.15),
+              ("Eldoret Depot", 0.13), ("Nakuru Hub", 0.12)]
+ZONES = [("Ambient", 8000), ("Chilled", 2000), ("Bonded", 3000)]
+AGENTS = ["Swift Clearing Ltd", "Pwani Customs Agents", "Lakeside Brokers"]
+BORDER_POSTS = {"Uganda": "Malaba Border", "Tanzania": "Namanga Border", "Ethiopia": "Moyale Border"}
+DUTY_RATE = {"Electronics": 16, "Hardware": 10, "Medical": 0, "Textiles": 25, "Packaging": 15, "Steel": 25,
+             "Industrial": 10, "Automotive": 25, "Chemicals": 10, "Leather": 25}
 MONTHS = ["January", "February", "March", "April", "May", "June", "July",
           "August", "September", "October", "November", "December"]
 COST_CATS = [("Freight", 38000, 62000), ("Warehousing", 22000, 30000), ("Customs Duties", 14000, 26000),
              ("Last Mile Delivery", 9000, 18000), ("Insurance", 3000, 6500), ("Packaging", 4000, 8000),
-             ("Returns Handling", 4000, 9000), ("Fuel Surcharge", 6000, 14000)]
+             ("Returns Handling", 4000, 9000), ("Fuel Surcharge", 6000, 14000),
+             ("Cross Docking", 5000, 11000), ("Equipment Leasing", 7000, 16000)]
 
 
 def dstr(x):
@@ -274,6 +327,7 @@ class World:
                                   cost=round(cost * r.uniform(0.96, 1.05), 2), kg=kg,
                                   demand=int(dem * r.uniform(0.9, 1.15)), safety=safe))
         self._make_orders()
+        self._make_receipts()
         self.stock = {}
         for s in self.skus:
             lead = self.suppliers[s["sup"]]["lead"]
@@ -284,8 +338,8 @@ class World:
 
     def _make_orders(self):
         r, today = random, self.today
-        start = today - timedelta(days=240)
-        offsets = sorted(r.randint(0, 238) for _ in range(260))
+        start = today - timedelta(days=300)
+        offsets = sorted(r.randint(0, 298) for _ in range(450))
         self.pos = []
         for i, off in enumerate(offsets):
             sku = r.choice(self.skus)
@@ -309,13 +363,57 @@ class World:
             else:
                 status, ship = "In Transit", ("At Customs" if today >= eta else "In Transit")
             weight = int(qty * sku["kg"])
+            clear_days = r.randint(1, 3) if r.random() < 0.85 else r.randint(5, 10)
+            if received is not None:
+                clear_days = min(clear_days, max(1, (received - eta).days))
+            cleared = eta + timedelta(days=clear_days)
+            if cleared > today or depart > today:
+                cleared = None
             self.pos.append(dict(
                 no=f"PO-{70001 + i}", order=order, sup=sup, sku=sku, qty=qty,
                 cost=round(sku["cost"] * r.uniform(0.98, 1.03), 2), promised=promised,
                 received=received, delay=delay if received else None, status=status,
                 ship=ship, sid=f"SHP-{40001 + i}", depart=depart, eta=eta,
                 carrier=r.choice(sup["carriers"]), weight=weight,
-                freight=int(weight * FREIGHT_PER_KG[sup["mode"]] * r.uniform(0.85, 1.2))))
+                freight=int(weight * FREIGHT_PER_KG[sup["mode"]] * r.uniform(0.85, 1.2)),
+                cleared=cleared, agent=r.choice(AGENTS)))
+
+    def _make_receipts(self):
+        """Goods-received notes for every delivered order, and supplier returns / claims against some of them."""
+        r, today = random, self.today
+        got = sorted((p for p in self.pos if p["received"]), key=lambda p: p["received"])
+        self.grns = []
+        for i, p in enumerate(got):
+            roll = r.random()
+            if roll < 0.07:
+                cond, recv = "Short", max(1, int(p["qty"] * r.uniform(0.88, 0.98)))
+            elif roll < 0.15:
+                cond, recv = "Damaged", p["qty"]
+            else:
+                cond, recv = "Good", p["qty"]
+            if p["sup"]["mode"] == "Road":
+                wh = "Nairobi DC"
+            else:
+                wh = r.choices([w for w, _ in WAREHOUSES], weights=[sh for _, sh in WAREHOUSES])[0]
+            self.grns.append(dict(no=f"GRN-{50001 + i}", date=p["received"], po=p, recv=recv, wh=wh, cond=cond))
+        reasons = ["Damaged in transit", "Quality defect", "Wrong item", "Short shipment", "Expired"]
+        weights = [0.34, 0.26, 0.18, 0.14, 0.08]
+        raw = []
+        for p in r.sample(got, int(len(got) * 0.34)):
+            raised = min(today, p["received"] + timedelta(days=r.randint(1, 12)))
+            age = (today - raised).days
+            if age > 30:
+                status = "Credit Issued" if r.random() < 0.85 else "Under Review"
+            elif age > 10:
+                status = r.choice(["Awaiting Pickup", "Under Review", "Credit Issued"])
+            else:
+                status = r.choice(["Under Review", "Awaiting Pickup"])
+            raw.append(dict(date=raised, po=p, qty=max(1, int(p["qty"] * r.uniform(0.02, 0.15))),
+                            reason=r.choices(reasons, weights=weights)[0], status=status))
+        raw.sort(key=lambda d: d["date"])
+        for i, d in enumerate(raw):
+            d["no"] = f"RMA-{3001 + i}"
+        self.returns = raw
 
 
 WORLD = None
@@ -445,7 +543,7 @@ def make_scorecard(n):
         rows = rows[-n:]
     return _finish(dict(
         name="Supplier Scorecard", title="Vendor Performance Scorecard - Monthly",
-        subtitle="Orders placed over the last 240 days - Grade A: 90 percent on time or better - B: 80 percent or better",
+        subtitle="Orders placed over the last 300 days - Grade A: 90 percent on time or better - B: 80 percent or better",
         headers=["Month Start", "Supplier", "Country", "Mode", "POs Placed", "POs Received", "On-Time",
                  "On-Time %", "Spend USD", "Avg Delay Days", "Reject Rate %", "Grade"],
         rows=rows, edit_cols=[],
@@ -477,7 +575,7 @@ def make_demand(n):
 
 def make_costs(n):
     w = WORLD
-    months = MONTHS[:max(7, w.today.month - 1)]
+    months = MONTHS[:max(11, w.today.month - 1)]
     combos = [(m, c) for m in months for c in COST_CATS]
     k = len(COST_CATS)
     n = min(n, len(combos))
@@ -495,6 +593,93 @@ def make_costs(n):
         rows=rows, edit_cols=[4],
         footer=["Total", "", "=SUM(C{first}:C{last})", "=SUM(D{first}:D{last})", "=SUM(E{first}:E{last})",
                 "=ROUND(E{r}/C{r}*100,1)", '=COUNTIF(G{first}:G{last},"Over budget")&" over budget"']))
+
+
+def make_grn(n):
+    g = _slice(WORLD.grns, n)
+    rows = [[x["no"], dstr(x["date"]), x["po"]["no"], x["po"]["sup"]["name"], x["po"]["sku"]["code"],
+             str(x["po"]["qty"]), str(x["recv"]), "=G{r}-F{r}", x["wh"], x["cond"]] for x in g]
+    return _finish(dict(
+        name="Goods Received", title="Goods Received Notes - Inbound Receiving",
+        subtitle=f"{len(g)} receipts - Variance is quantity received minus quantity ordered",
+        headers=["GRN No", "Received Date", "PO Number", "Supplier", "SKU", "Qty Ordered", "Qty Received",
+                 "Variance", "Warehouse", "Condition"],
+        rows=rows, edit_cols=[7],
+        footer=["Total", "", "", "", "", "=SUM(F{first}:F{last})", "=SUM(G{first}:G{last})",
+                "=SUM(H{first}:H{last})", "", '=COUNTIF(J{first}:J{last},"Damaged")&" damaged"']))
+
+
+def make_customs(n):
+    w = WORLD
+    ships = _slice([p for p in w.pos if p["ship"]], n, recent=True)
+    rows = []
+    for p in ships:
+        s = p["sup"]
+        entry = {"Sea": "Mombasa Port", "Air": "JKIA Cargo"}.get(s["mode"]) or BORDER_POSTS.get(s["country"], "Malaba Border")
+        if p["cleared"]:
+            status = "Cleared"
+        elif p["eta"] > w.today:
+            status = "Pending"
+        elif (w.today - p["eta"]).days > 4:
+            status = "Held"
+        else:
+            status = "In Clearance"
+        rows.append([p["sid"], p["no"], entry, dstr(p["eta"]), dstr(p["cleared"]) if p["cleared"] else "",
+                     '=IF(E{r}="","",DAYS(E{r},D{r}))', str(int(p["qty"] * p["cost"])),
+                     str(DUTY_RATE[p["sku"]["cat"]]), "=ROUND(G{r}*H{r}/100,0)", p["agent"], status])
+    return _finish(dict(
+        name="Customs Clearance", title="Customs Clearance Tracker - Inbound Shipments",
+        subtitle=f"{len(rows)} shipments - Duty is declared value times the duty rate for the product category",
+        headers=["Shipment ID", "PO Number", "Entry Point", "Arrival Date", "Cleared Date", "Days to Clear",
+                 "Declared Value USD", "Duty Rate %", "Duty USD", "Clearing Agent", "Status"],
+        rows=rows, edit_cols=[8],
+        footer=["Total", "", "", "", "", "", "=SUM(G{first}:G{last})", "", "=SUM(I{first}:I{last})", "",
+                '=COUNTIF(K{first}:K{last},"Held")&" held"']))
+
+
+def make_returns(n):
+    g = _slice(WORLD.returns, n)
+    rows = [[x["no"], dstr(x["date"]), x["po"]["no"], x["po"]["sup"]["name"], x["po"]["sku"]["code"],
+             str(x["qty"]), num(x["po"]["cost"]), "=F{r}*G{r}", x["reason"], x["status"]] for x in g]
+    return _finish(dict(
+        name="Returns Log", title="Returns and Claims Log - Supplier Credits",
+        subtitle=f"{len(g)} return and claim requests - Credit is quantity times the unit cost",
+        headers=["RMA No", "Date Raised", "PO Number", "Supplier", "SKU", "Qty Returned", "Unit Cost",
+                 "Credit USD", "Reason", "Status"],
+        rows=rows, edit_cols=[6],
+        footer=["Total", "", "", "", "", "=SUM(F{first}:F{last})", "", "=SUM(H{first}:H{last})", "",
+                '=COUNTIF(J{first}:J{last},"Under Review")&" under review"']))
+
+
+def make_utilisation(n):
+    w = WORLD
+    d, months = w.today.replace(day=1), []
+    for _ in range(10):
+        months.append(d)
+        d = (d - timedelta(days=1)).replace(day=1)
+    months.reverse()
+    base = {"Ambient": 0.72, "Chilled": 0.64, "Bonded": 0.58}
+    rows = []
+    for mi, m in enumerate(months):
+        for wh, share in WAREHOUSES:
+            for zone, cap0 in ZONES:
+                cap = int(round(cap0 * share, -1))
+                util = min(0.99, max(0.35, random.gauss(base[zone], 0.12) + 0.01 * mi))
+                inbound = int(cap * random.uniform(0.08, 0.22))
+                rows.append([dstr(m), wh, zone, str(cap), str(int(cap * util)),
+                             "=ROUND(E{r}/D{r}*100,1)", str(inbound),
+                             str(int(inbound * random.uniform(0.8, 1.2))), "=G{r}-H{r}",
+                             '=IF(F{r}>90,"Congested",IF(F{r}<50,"Under-used","Healthy"))'])
+    rows = _slice(rows, n)
+    return _finish(dict(
+        name="Warehouse Utilisation", title="Warehouse Capacity and Utilisation - Monthly",
+        subtitle="Pallet positions by warehouse and storage zone - Congested above 90 percent, under-used below 50",
+        headers=["Month Start", "Warehouse", "Zone", "Capacity Pallets", "Occupied Pallets", "Utilisation %",
+                 "Inbound Pallets", "Outbound Pallets", "Net Change", "Status"],
+        rows=rows, edit_cols=[5],
+        footer=["Total", "", "", "=SUM(D{first}:D{last})", "=SUM(E{first}:E{last})",
+                "=ROUND(E{r}/D{r}*100,1)", "=SUM(G{first}:G{last})", "=SUM(H{first}:H{last})",
+                "=SUM(I{first}:I{last})", '=COUNTIF(J{first}:J{last},"Congested")&" congested"']))
 
 
 # ---- pie-chart sheets: a long detail list (50+ rows) on the left, a small summary table built with
@@ -574,8 +759,23 @@ def make_pie_status(n):
         5, None, [4], pairs, "Chart data - Orders by Status", "Status", "Orders")
 
 
-TABLE_MAKERS = [make_inventory, make_po, make_shipments, make_scorecard, make_demand, make_costs]
-PIE_MAKERS = [make_pie_spend, make_pie_freight, make_pie_stock, make_pie_status]
+def make_pie_returns(n):
+    g = _slice(WORLD.returns, n)
+    rows = [[x["no"], dstr(x["date"]), x["po"]["no"], x["po"]["sup"]["name"], x["po"]["sku"]["code"],
+             str(x["qty"]), num(x["po"]["cost"]), "=F{r}*G{r}", x["reason"]] for x in g]
+    pairs = [(x["reason"], x["qty"] * x["po"]["cost"]) for x in g]
+    return _pie_sheet(
+        "Returns Share", "Returns Analysis - Credit Value by Reason",
+        f"{len(g)} return and claim requests - The chart shows which problems cost the most",
+        ["RMA No", "Date Raised", "PO Number", "Supplier", "SKU", "Qty Returned", "Unit Cost", "Credit USD",
+         "Reason"], rows,
+        ["Total", "", "", "", "", "=SUM(F{first}:F{last})", "", "=SUM(H{first}:H{last})", ""],
+        9, 8, [6], pairs, "Chart data - Credit by Reason", "Reason", "Credit USD")
+
+
+TABLE_MAKERS = [make_inventory, make_po, make_shipments, make_scorecard, make_demand, make_costs,
+                make_grn, make_customs, make_returns, make_utilisation]
+PIE_MAKERS = [make_pie_spend, make_pie_freight, make_pie_stock, make_pie_status, make_pie_returns]
 TEMPLATES = TABLE_MAKERS + PIE_MAKERS
 
 # --------------------------------------------------------------------------- keyboard layout (typos)
@@ -596,10 +796,12 @@ def neighbour(ch):
 # --------------------------------------------------------------------------- the bot
 class Human:
     def __init__(self, ctx, deadline, speed, rows_range, show_cursor=True, resize=True, record=False,
-                 charts=True, center=True):
+                 charts=True, center=True, pointer_scale=1.25):
         self.ctx, self.deadline, self.speed, self.rows_range = ctx, deadline, speed, rows_range
         self.show_cursor, self.resize, self.record = show_cursor, resize, record
         self.charts, self.center = charts, center
+        self.pointer_scale = pointer_scale
+        self.rhythm = 1.0
         self.warned = set()
         self.dumped = set()
         self.min_rows = 50                       # every sheet gets at least this many rows
@@ -803,7 +1005,8 @@ class Human:
         """Draws the fake on-screen pointer (Playwright's own mouse is invisible in recordings)."""
         if self.show_cursor and self.page:
             try:
-                self.page.evaluate(JS_CURSOR, [x, y, click, kind or self.cursor_kind(x, y)])
+                self.page.evaluate(JS_CURSOR, [x, y, click, kind or self.cursor_kind(x, y),
+                                               self.pointer_scale])
             except PWError:
                 pass
 
@@ -815,17 +1018,35 @@ class Human:
         dist = math.hypot(x - sx, y - sy)
         if dist < 2:
             return
-        cx = (sx + x) / 2 + random.uniform(-0.2, 0.2) * dist
-        cy = (sy + y) / 2 + random.uniform(-0.2, 0.2) * dist
-        steps = max(15, min(60, int(dist / 10)))
+        if not precise and dist > 260 and random.random() < 0.35:
+            ux, uy = (x - sx) / dist, (y - sy) / dist        # overshoot a little, then settle back
+            over = dist * random.uniform(0.04, 0.12)
+            self._glide(sx, sy, x + ux * over, y + uy * over, dist)
+            self.pause(0.05, 0.18)
+            self._glide(self.mx, self.my, x, y, over, wobble=0.0)
+        else:
+            self._glide(sx, sy, x, y, dist)
+        self.mx, self.my = x, y
+
+    def _glide(self, sx, sy, x, y, dist, wobble=1.0):
+        """One smooth hand movement: curved path, minimum-jerk speed, a little tremor."""
+        dist = max(dist, 1.0)
+        duration = min(0.85, max(0.12, 0.16 + dist / 1100)) * random.uniform(0.85, 1.2)
+        steps = max(10, int(duration / 0.011))
+        bend = random.uniform(-0.18, 0.18) * dist * wobble
+        nx, ny = -(y - sy) / dist, (x - sx) / dist            # unit normal to the straight line
+        cx, cy = (sx + x) / 2 + nx * bend, (sy + y) / 2 + ny * bend
         for i in range(1, steps + 1):
             t = i / steps
-            t = t * t * (3 - 2 * t)
-            bx = (1 - t) ** 2 * sx + 2 * (1 - t) * t * cx + t * t * x
-            by = (1 - t) ** 2 * sy + 2 * (1 - t) * t * cy + t * t * y
+            e = 10 * t ** 3 - 15 * t ** 4 + 6 * t ** 5        # slow start, fast middle, slow finish
+            bx = (1 - e) ** 2 * sx + 2 * (1 - e) * e * cx + e * e * x
+            by = (1 - e) ** 2 * sy + 2 * (1 - e) * e * cy + e * e * y
+            tremor = (1 - t) * 0.6 * wobble
+            bx += random.gauss(0, tremor)
+            by += random.gauss(0, tremor)
             self.page.mouse.move(bx, by)
             self.show(bx, by)
-            time.sleep(random.uniform(0.003, 0.011))
+            time.sleep(random.uniform(0.002, 0.007))
         self.mx, self.my = x, y
 
     def click(self, x, y):
@@ -868,14 +1089,20 @@ class Human:
 
     # ---- keyboard
     def char_delay(self, ch):
-        d = random.lognormvariate(math.log(0.09), 0.35)
-        if ch in " .,/-":
+        """About 5 characters a second on average (roughly 55 words a minute), in bursts, with the odd stop."""
+        self.rhythm = min(1.35, max(0.72, self.rhythm + random.gauss(0, 0.07) + 0.12 * (1 - self.rhythm)))
+        d = random.lognormvariate(math.log(0.185), 0.36) * self.rhythm
+        if ch == " ":
+            d += random.uniform(0.04, 0.18)               # gap between words
+        elif ch in ".,/-:":
             d *= 1.3
-        if ch.isdigit():
-            d *= 0.85
-        if random.random() < 0.03:
-            d += random.uniform(0.25, 0.8)
-        return min(d, 1.2) * self.speed
+        elif ch.isdigit():
+            d *= 0.88
+        elif ch.isupper():
+            d *= 1.2                                      # shift key
+        if random.random() < 0.04:
+            d += random.uniform(0.4, 1.3)                 # stops to think / looks back at the source
+        return min(d, 1.8) * self.speed
 
     def type_text(self, text, typo_prob=0.0):
         i = 0
@@ -890,10 +1117,10 @@ class Human:
                     self.kb.type(text[i + 1])
                     extra = 1
                     time.sleep(self.char_delay(ch))
-                self.pause(0.2, 0.7)                       # "notices" the mistake
+                self.pause(0.3, 0.9)                       # "notices" the mistake
                 for _ in range(1 + extra):
                     self.kb.press("Backspace")
-                    self.pause(0.06, 0.15)
+                    self.pause(0.1, 0.25)
                 self.pause(0.1, 0.3)
             self.kb.type(ch)
             time.sleep(self.char_delay(ch))
@@ -999,9 +1226,9 @@ class Human:
                 else:
                     prob = 0.025
                 self.type_cell(text, typo_prob=prob)
-            self.pause(0.15, 0.6)
+            self.pause(0.3, 0.9)
             self.kb.press("Tab" if j < len(cells) - 1 else "Enter")
-            self.pause(0.7, 1.4)       # Excel Online lags: let it settle before the next cell
+            self.pause(0.8, 1.6)       # Excel Online lags: let it settle before the next cell
 
     def fill_sheet(self, tpl):
         n = len(tpl["rows"])
@@ -1454,7 +1681,7 @@ class Human:
         new_world()
         self.open_workbook()
         sheets = []
-        makers = random.sample(TABLE_MAKERS, random.randint(2, 4)) + random.sample(PIE_MAKERS, 1)
+        makers = random.sample(TABLE_MAKERS, random.randint(2, 3)) + random.sample(PIE_MAKERS, 1)
         random.shuffle(makers)
         for i, maker in enumerate(makers):
             self.check()
@@ -1482,13 +1709,14 @@ class Human:
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--hours", type=float, default=3.0)
+    ap.add_argument("--hours", type=float, default=4.75, help="4.75 = 4 hours 45 minutes")
     ap.add_argument("--mode", choices=["mixed", "single", "per-template"], default="mixed")
     ap.add_argument("--speed", type=float, default=1.0, help="1.0 normal, 1.5 slower, 0.7 faster")
-    ap.add_argument("--rows-min", type=int, default=50)
-    ap.add_argument("--rows-max", type=int, default=80)
+    ap.add_argument("--rows-min", type=int, default=70)
+    ap.add_argument("--rows-max", type=int, default=120)
     ap.add_argument("--test", action="store_true", help="one small table, then stop")
     ap.add_argument("--no-cursor", action="store_true", help="hide the fake on-screen pointer")
+    ap.add_argument("--pointer-size", type=float, default=1.25, help="1.0 = real cursor size; bigger shows better in recordings")
     ap.add_argument("--no-resize", action="store_true", help="don't widen the columns")
     ap.add_argument("--headless", action="store_true", help="run with no visible browser window")
     ap.add_argument("--record", action="store_true", help="save a video of each workbook to ./recordings")
@@ -1548,7 +1776,8 @@ def main():
 
         bot = Human(ctx, deadline, a.speed, (a.rows_min, a.rows_max),
                     show_cursor=not a.no_cursor, resize=not a.no_resize, record=a.record,
-                    charts=not a.no_charts, center=not a.no_center)
+                    charts=not a.no_charts, center=not a.no_center,
+                    pointer_scale=min(3.0, max(0.6, a.pointer_size)))
         try:
             if a.diagnose:
                 bot.diagnose()
